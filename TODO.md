@@ -4,6 +4,7 @@
 
 | id | status | severity | effort | description |
 | --- | --- | --- | --- | --- |
+| VOCR-0130 | open | medium | s | Reject non-finite inference output before decoding or contour extraction, and surface a stable `OcrEngineError`. `recognition.py:74-94,112-135` checks shape/class count but accepts a NaN winning score as text with NaN confidence; `detection.py:102-111,126-127` accepts an all-NaN map and returns a successful empty page. Reproduced with NumPy tensors without GPU execution; cover detection, recognition, and orientation output validation. |
 
 ## Blocked / Deferred
 
