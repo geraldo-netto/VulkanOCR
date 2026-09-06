@@ -199,6 +199,22 @@ class TestContourScore:
 
 
 class TestDetectorOutputContract:
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    def test_nonfinite_probabilities_are_refused_at_every_position(self, value):
+        from vulkanocr.detection import DetectionOutputError, _probability_map
+
+        for position in np.ndindex((1, 2, 3)):
+            output = np.zeros((1, 2, 3), dtype=np.float32)
+            output[position] = value
+            with pytest.raises(DetectionOutputError, match="non-finite"):
+                _probability_map(output, 2, 3)
+
+    def test_an_all_nan_map_is_not_a_successful_empty_page(self):
+        from vulkanocr.detection import DetectionOutputError, _probability_map
+
+        with pytest.raises(DetectionOutputError, match="non-finite"):
+            _probability_map(np.full((1, 32, 32), np.nan, dtype=np.float32), 32, 32)
+
     def test_one_probability_plane_is_unwrapped(self):
         from vulkanocr.detection import _probability_map
 

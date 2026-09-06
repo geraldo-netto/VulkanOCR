@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from vulkanocr.recognition import CtcDictionaryMismatchError, decode_ctc
+from vulkanocr.recognition import CtcDictionaryMismatchError, RecognitionOutputError, decode_ctc
 
 # classes: 0 blank, 1 -> "a", 2 -> "b", 3 -> "c"
 CHARS = ("a", "b", "c")
@@ -70,6 +70,19 @@ def test_the_wrong_offset_shifts_every_character():
 
 
 class TestRecognizerOutputContract:
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("shape", [(2, 4), (1, 2, 4)])
+    def test_nonfinite_logits_are_refused_at_every_position(self, value, shape):
+        from vulkanocr.recognition import _logit_matrix
+
+        for position in np.ndindex(shape):
+            output = np.zeros(shape, dtype=np.float32)
+            output[position] = value
+            with pytest.raises(RecognitionOutputError, match="non-finite"):
+                _logit_matrix(output)
+            with pytest.raises(RecognitionOutputError, match="non-finite"):
+                decode_ctc(output.reshape(2, 4), CHARS)
+
     @pytest.mark.parametrize("shape", [(7, 20), (1, 7, 20)])
     def test_supported_outputs_resolve_to_a_logit_matrix(self, shape):
         from vulkanocr.recognition import _logit_matrix

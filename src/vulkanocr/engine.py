@@ -19,7 +19,7 @@ from .device import VulkanDevice, select_hardware_device
 from .inference import NcnnInferenceError
 from .layout import reconstruct_whitespace
 from .options import InferenceOptions, Precision
-from .orientation import classify_patch_orientation, rotate_patch
+from .orientation import OrientationOutputError, classify_patch_orientation, rotate_patch
 from .policy import FalsePositivePolicy, RecognitionContext
 from .recognition import (
     CtcDictionaryMismatchError,
@@ -315,6 +315,8 @@ class OcrEngine:
                 self._models.orientation_blobs,
                 self._models.orientation_labels,
             )
+        except OrientationOutputError as error:
+            raise OcrEngineError("orientation-output-invalid", str(error)) from error
         except NcnnInferenceError as error:
             raise self._stable_inference_error(error) from error
         return rotate_patch(patch, degrees)
@@ -346,6 +348,8 @@ class OcrEngine:
         """Greedy-decode a logits slice with this engine's dictionary and offset."""
         try:
             return decode_ctc(logits, self._characters, self._models.ctc_offset)
+        except RecognitionOutputError as error:
+            raise OcrEngineError("recognition-output-invalid", str(error)) from error
         except CtcDictionaryMismatchError as error:
             raise OcrEngineError("dictionary-mismatch", str(error)) from error
 

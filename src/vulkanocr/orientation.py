@@ -15,6 +15,10 @@ MEAN = (127.5, 127.5, 127.5)
 NORM = (1 / 127.5, 1 / 127.5, 1 / 127.5)
 
 
+class OrientationOutputError(ValueError):
+    """The classifier returned an invalid orientation score vector."""
+
+
 def prepare_orientation_patch(patch: np.ndarray) -> np.ndarray:
     """Match the Avafly PP-LCNet smart-resize policy exactly."""
     ratio = TARGET_HEIGHT / patch.shape[0]
@@ -55,7 +59,11 @@ def classify_patch_orientation(
     out = extract_output(net, mat, blobs, stage="orientation")
     scores = np.asarray(out, dtype=np.float32).reshape(-1)
     if scores.size != len(labels):
-        raise RuntimeError(f"orientation output has {scores.size} classes; expected {len(labels)}")
+        raise OrientationOutputError(
+            f"orientation output has {scores.size} classes; expected {len(labels)}"
+        )
+    if not np.isfinite(scores).all():
+        raise OrientationOutputError("orientation output contains non-finite values")
     index = int(scores.argmax())
     return labels[index], float(scores[index])
 
@@ -69,4 +77,9 @@ def rotate_patch(patch: np.ndarray, degrees: int) -> np.ndarray:
     raise ValueError(f"unsupported text-line orientation correction: {degrees}")
 
 
-__all__ = ["classify_patch_orientation", "prepare_orientation_patch", "rotate_patch"]
+__all__ = [
+    "OrientationOutputError",
+    "classify_patch_orientation",
+    "prepare_orientation_patch",
+    "rotate_patch",
+]

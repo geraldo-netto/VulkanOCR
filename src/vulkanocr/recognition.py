@@ -22,7 +22,7 @@ class CtcDictionaryMismatchError(ValueError):
 
 
 class RecognitionOutputError(ValueError):
-    """The recognizer returned a tensor that is not a CTC logit matrix."""
+    """The recognizer returned a tensor that is not a finite CTC logit matrix."""
 
 
 def crop_region(rgb: np.ndarray, region) -> np.ndarray:
@@ -83,7 +83,13 @@ def _logit_matrix(output) -> np.ndarray:
             f"recognition output has shape {tensor.shape}; "
             "expected at least 1 timestep and 2 classes"
         )
+    _validate_finite_logits(tensor)
     return tensor
+
+
+def _validate_finite_logits(logits: np.ndarray) -> None:
+    if not np.isfinite(logits).all():
+        raise RecognitionOutputError("recognition output contains non-finite values")
 
 
 def recognise_patch(
@@ -115,6 +121,7 @@ def decode_ctc(logits: np.ndarray, characters, offset: int = 1) -> tuple[str, fl
             f"recognition output has {actual_classes} classes; "
             f"the selected dictionary expects {expected_classes}"
         )
+    _validate_finite_logits(logits)
     indices = logits.argmax(axis=1)
     scores = logits.max(axis=1)
     pieces: list[str] = []

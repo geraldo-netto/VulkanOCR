@@ -61,6 +61,17 @@ def test_classifier_prepares_160_by_80_and_selects_180_degrees():
     assert confidence == pytest.approx(0.9)
 
 
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("index", [0, 1])
+def test_classifier_refuses_nonfinite_scores_in_either_class(value, index):
+    scores = [0.1, 0.9]
+    scores[index] = value
+    with pytest.raises(ValueError, match="orientation output contains non-finite"):
+        classify_patch_orientation(
+            SimpleNamespace(Mat=FakeMat), FakeNet(scores), np.zeros((48, 72, 3), dtype=np.uint8)
+        )
+
+
 def test_180_degree_correction_reverses_both_patch_axes():
     patch = np.arange(2 * 3 * 3, dtype=np.uint8).reshape(2, 3, 3)
     assert np.array_equal(rotate_patch(patch, 180), patch[::-1, ::-1])

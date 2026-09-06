@@ -105,6 +105,8 @@ def _probability_map(output, expected_height: int, expected_width: int) -> np.nd
         raise DetectionOutputError(
             f"detection output has shape {tensor.shape}; expected probability map {expected}"
         )
+    if not np.isfinite(tensor).all():
+        raise DetectionOutputError("detection output contains non-finite values")
     return tensor[0]
 
 
