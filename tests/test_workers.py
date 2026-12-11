@@ -29,6 +29,9 @@ class FakeProcess:
     def join(self, timeout=None):
         self._alive = False
 
+    def close(self):
+        assert not self._alive
+
     def terminate(self):
         self._alive = False
 
@@ -82,6 +85,7 @@ def _fleet(replies, devices, processes):
     fleet._inflight = {}
     fleet._response_timeout_s = 120.0
     fleet._closed = False
+    fleet._generation = None
     return fleet
 
 
@@ -218,3 +222,138 @@ def test_live_silent_worker_hits_inference_response_deadline():
     assert fleet.count == 0
     assert fleet._inflight == {}
     assert not process.is_alive()
+
+
+def test_failed_read_cannot_expire_next_page(monkeypatch):
+    """VOCR-0133"""
+    from vulkanocr import workers
+
+    clock = [0.0]
+    monkeypatch.setattr(workers.time, "monotonic", lambda: clock[0])
+    replies = FakeQueue()
+    fleet = _fleet(
+        replies, [VulkanDevice(i, str(i), 0) for i in range(2)], [FakeProcess(), FakeProcess()]
+    )
+    patch = np.zeros((48, 1, 3), np.uint8)
+    for index in range(2):
+        fleet.send(index, 1, index, patch)
+    replies.put(("error", 1, "failed"))
+    replies.put(("done", 0, 1, 0, ("old", 1), 1))
+    with pytest.raises(OcrEngineError, match="worker-failed"):
+        fleet.answer()
+    clock[0] = 130
+    fleet.send(0, 2, 0, patch)
+    replies.put(("done", 0, 2, 0, ("new", 1), 1))
+    assert fleet.answer().generation == 1
+    assert fleet.answer().result == ("new", 1)
+    assert fleet.count == 1
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan")])
+@pytest.mark.parametrize("name", ["ready_timeout_s", "response_timeout_s"])
+def test_worker_deadline_requires_finite_value(name, value):
+    """VOCR-0141"""
+
+    def disallow_queue():
+        pytest.fail("invalid deadline reached queue allocation")
+
+    with pytest.raises(ValueError, match=name):
+        MultiprocessingWorkerFleet(
+            cast(OcrModels, object()),
+            (VulkanDevice(0, "gpu", 0),),
+            InferenceOptions(),
+            context=SimpleNamespace(Queue=disallow_queue),
+            **{name: value},
+        )
+
+
+def _ready_child(index, _models, _options, requests, replies):
+    replies.put(("ready", index, "test GPU", 1.0))
+    requests.get()
+
+
+def test_closed_fleets_release_descriptors_while_referenced():
+    """VOCR-0138"""
+    import multiprocessing as mp
+    from pathlib import Path
+
+    fd_dir = Path("/proc/self/fd")
+    if not fd_dir.is_dir():
+        pytest.skip("requires Linux descriptor accounting")
+    context = mp.get_context("spawn")
+    # Start the shared resource tracker before measuring per-fleet descriptors.
+    warmup = context.Queue()
+    warmup.close()
+    del warmup
+    before = len(list(fd_dir.iterdir()))
+    retained = []
+    for _ in range(3):
+        fleet = MultiprocessingWorkerFleet(
+            cast(OcrModels, None),
+            (VulkanDevice(0, "test GPU", 0),),
+            InferenceOptions(),
+            context=context,
+            target=_ready_child,
+        )
+        retained.append(fleet)
+        fleet.close()
+        fleet.close()
+    assert len(list(fd_dir.iterdir())) == before
+    assert all(fleet.count == 0 for fleet in retained)
+
+
+@pytest.mark.parametrize("operation", ["close", "retire"])
+def test_unsettled_process_has_a_retryable_cleanup_owner(operation):
+    """VOCR-0139"""
+
+    class Stubborn(FakeProcess):
+        def join(self, timeout=None):
+            pass
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    process = Stubborn()
+    fleet = _fleet(FakeQueue(), [VulkanDevice(0, "gpu", 0)], [process])
+    with pytest.raises(OcrEngineError, match="worker-shutdown"):
+        if operation == "close":
+            fleet.close()
+        else:
+            fleet._retire(0, force=True)
+    assert fleet._processes[0] is process
+    process._alive = False
+    fleet.close()
+    assert not fleet._processes
+
+
+def test_retired_worker_refuses_new_work():
+    fleet = _fleet(FakeQueue(), [VulkanDevice(0, "test GPU", 0)], [FakeProcess()])
+    fleet._retire(0)
+    with pytest.raises(OcrEngineError, match="worker-unavailable"):
+        fleet.send(0, 1, 0, np.zeros((48, 2, 3), np.uint8))
+
+
+def _waiting_child(index, _models, _options, _requests, replies):
+    import threading
+
+    replies.put(("ready", index, "test GPU", 1.0))
+    threading.Event().wait()
+
+
+def test_retiring_dead_reader_settles_blocked_request_feeder():
+    """VOCR-0138. A full request pipe still has a feeder after its process dies."""
+    fleet = MultiprocessingWorkerFleet(
+        cast(OcrModels, None), (VulkanDevice(0, "test GPU", 0),), InferenceOptions(),
+        target=_waiting_child,
+    )
+    try:
+        fleet.send(0, 1, 0, np.zeros((48, 4096, 3), np.uint8))
+        feeder = fleet._requests[0]._thread
+        fleet._retire(0, force=True)
+        feeder.join(timeout=1)
+        assert not feeder.is_alive()
+    finally:
+        fleet.close()

@@ -252,3 +252,18 @@ def test_orientation_generator_writes_all_cardinal_cases(tmp_path):
         case["recognition"]["vulkanocr"] == {"model": "v6-medium"} for case in document["cases"]
     )
     assert all((tmp_path / case["image"]).is_file() for case in document["cases"])
+
+
+@pytest.mark.parametrize("degrees", [5, 12])
+def test_skew_preserves_all_rotated_ink(degrees):
+    """VOCR-0135. Compare against an oversized independent reference canvas."""
+    import cv2
+    import numpy as np
+
+    page = np.full((80, 320, 3), 255, np.uint8)
+    page[2:15, 2:30] = page[-15:-2, -30:-2] = 0
+    matrix = cv2.getRotationMatrix2D((160, 40), degrees, 1)
+    matrix[:, 2] += 200
+    reference = cv2.warpAffine(page, matrix, (720, 480), borderValue=(255, 255, 255))
+    rotated = corpus_generator.skew(page, degrees)
+    assert np.count_nonzero(rotated < 128) == np.count_nonzero(reference < 128)

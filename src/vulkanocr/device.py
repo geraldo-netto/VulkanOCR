@@ -79,3 +79,21 @@ def select_hardware_device(runtime) -> VulkanDevice:
     substitute a fake without a GPU or the wheel.
     """
     return hardware_devices(runtime)[0]
+
+
+def pinned_hardware_device(runtime, pin: VulkanDevice) -> VulkanDevice:
+    """Resolve the actual hardware behind an explicit runtime index."""
+    for device in hardware_devices(runtime):
+        if device.index == pin.index and _matches_pin(device, pin):
+            return device
+    raise HardwareVulkanUnavailableError(
+        f"Vulkan index {pin.index} does not match the hardware pin"
+    )
+
+
+def _matches_pin(device: VulkanDevice, pin: VulkanDevice) -> bool:
+    for field in ("name", "kind", "vendor_id", "device_id"):
+        expected = getattr(pin, field, None)
+        if expected is not None and getattr(device, field) != expected:
+            return False
+    return True

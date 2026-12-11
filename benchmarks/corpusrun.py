@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from corpus_schema import image_sha256
 from scoring import score_lines
 
 
@@ -62,6 +63,7 @@ def run_corpus(
             "id": case["id"],
             "variant": case["variant"],
             "ms": elapsed,
+            "image_sha256": image_sha256(corpus / case["image"]),
             "truth_lines": truth_lines,
             "observed_lines": observed_lines,
             "selection": selector(case),

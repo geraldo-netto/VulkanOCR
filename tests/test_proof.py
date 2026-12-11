@@ -6,6 +6,7 @@ import pytest
 
 from vulkanocr.device import VulkanDevice
 from vulkanocr.proof import (
+    FdinfoSnapshot,
     ProofDevice,
     ProofResult,
     ProofSample,
@@ -118,7 +119,7 @@ def test_drm_fdinfo_returns_selected_process_engine_delta(tmp_path):
     after = drm_fdinfo_snapshot(fdinfo, pci)
     selected = VulkanDevice(1, "RX 6600 XT", 0, 0x1002, 0x73FF)
 
-    result = process_fdinfo_result((selected,), before, after)
+    result = process_fdinfo_result((selected,), before, after, pci_root=pci)
 
     assert result.supported is True
     assert result.scope == "process"
@@ -202,7 +203,9 @@ def test_amd_busy_percent_is_used_as_system_fallback(tmp_path):
     (counter.parent / "device").write_text("0x73ff\n")
     selected = VulkanDevice(0, "RX 6600 XT", 0, 0x1002, 0x73FF)
 
-    with proof_sampler((selected,), fdinfo_root=fdinfo, busy_paths=[counter]) as capture:
+    with proof_sampler(
+        (selected,), fdinfo_root=fdinfo, pci_root=counter.parent.parent, busy_paths=[counter]
+    ) as capture:
         time.sleep(0.05)
 
     result = capture.finished_result()
@@ -240,7 +243,7 @@ def test_matching_counter_that_cannot_be_read_is_unavailable(tmp_path):
     (counter.parent / "device").write_text("0x73ff\n")
     selected = VulkanDevice(0, "RX 6600 XT", 0, 0x1002, 0x73FF)
 
-    result = system_busy_result((selected,), {counter: []})
+    result = system_busy_result((selected,), {counter: []}, pci_root=counter.parent.parent)
 
     assert result.supported is False
     assert result.unavailable_reason == "gpu_busy_percent counter produced no readable samples"
@@ -270,3 +273,76 @@ def test_wrong_device_fdinfo_cannot_prove_selected_device(tmp_path):
     assert result.unavailable_reason == (
         "DRM fdinfo exposes no engine counters for the selected device"
     )
+
+
+@pytest.mark.parametrize("after_metrics", [None, {"other": 1}, {"drm-engine-render": 5}])
+def test_closed_fdinfo_is_distinct_from_zero_delta(tmp_path, after_metrics):
+    """VOCR-0152"""
+    selected = VulkanDevice(0, "GPU", 0, 0x1002, 0x1234)
+    observed = ProofDevice(None, "device", 0x1002, 0x1234, "slot")
+    key = ("amdgpu", "1", "slot")
+    before: FdinfoSnapshot = {key: (observed, {"drm-engine-render": 5})}
+    after: FdinfoSnapshot = {key: (observed, after_metrics)} if after_metrics is not None else {}
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    (slot / "vendor").write_text("0x1002")
+    (slot / "device").write_text("0x1234")
+    result = process_fdinfo_result((selected,), before, after, pci_root=tmp_path)
+    assert result.supported == (after_metrics == {"drm-engine-render": 5})
+    assert not result.activity_observed
+
+
+@pytest.mark.parametrize("provider", ["fdinfo", "sysfs"])
+def test_counter_on_unselected_pci_twin_cannot_prove_activity(tmp_path, provider):
+    """VOCR-0162"""
+    pci = tmp_path / "pci"
+    fd = tmp_path / "fd"
+    fd.mkdir()
+    for slot in ("0000:01:00.0", "0000:02:00.0"):
+        node = pci / slot
+        node.mkdir(parents=True)
+        (node / "vendor").write_text("0x1002")
+        (node / "device").write_text("0x1234")
+    selected = VulkanDevice(0, "twin", 0, 0x1002, 0x1234)
+    other = pci / "0000:02:00.0"
+    counter = other / "gpu_busy_percent"
+    counter.write_text("85")
+    record = "drm-driver: amdgpu\ndrm-client-id: 7\ndrm-pdev: 0000:02:00.0\n"
+    if provider == "fdinfo":
+        (fd / "2").write_text(record + "drm-engine-render: 1 ns\n")
+    with proof_sampler(
+        (selected,),
+        fdinfo_root=fd,
+        pci_root=pci,
+        busy_paths=[counter] if provider == "sysfs" else [],
+    ) as capture:
+        if provider == "fdinfo":
+            (fd / "2").write_text(record + "drm-engine-render: 5 ns\n")
+        time.sleep(0.03)
+    assert not capture.finished_result().supported
+
+
+def test_benchmark_totals_count_each_drm_client_once(tmp_path, monkeypatch):
+    """VOCR-0153"""
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "benchmarks"))
+    import gpu_proof
+
+    for fd, client in [(1, 5), (2, 5), (3, 6)]:
+        (tmp_path / str(fd)).write_text(
+            f"drm-driver: example\ndrm-pdev: slot\ndrm-client-id: {client}\n"
+            "drm-engine-compute: 100 ns\ndrm-memory-vram: 16 KiB\n"
+        )
+    entries = list(tmp_path.iterdir())
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter(entries))
+    totals = gpu_proof.drm_counters()
+    assert totals == {"drm-engine-compute":200,"drm-memory-vram":32}
+
+
+def test_absent_pci_inventory_refuses_ambiguous_fdinfo(tmp_path):
+    device = VulkanDevice(0, "gpu", 0, 1, 2)
+    observed = ProofDevice(None, "gpu", 1, 2, "slot")
+    snapshot: FdinfoSnapshot = {("driver", "client", "slot"): (observed, {"drm-engine-render": 1})}
+    result = process_fdinfo_result((device,), snapshot, snapshot, pci_root=tmp_path / "missing")
+    assert not result.supported

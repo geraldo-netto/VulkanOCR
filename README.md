@@ -8,32 +8,24 @@ On this machine's Radeon RX 6600 XT
 `paddle.device.is_compiled_with_cuda()` and `is_compiled_with_rocm()` are both
 false, so PaddleOCR runs on the processor and nothing else. VulkanOCR runs the
 corresponding PP-OCRv6 medium detector and recognizer on the GPU through ncnn.
-On the synthetic corpus its character accuracy is equivalent, its word error
-rate is lower, and it is faster:
+On 55 synthetic pages, the December 2026 run measured:
 
 | | VulkanOCR (GPU) | PaddleOCR (CPU) |
 | --- | --- | --- |
-| character error rate | 0.0159 | 0.0158 |
-| word error rate | **0.0390** | 0.0498 |
-| images read perfectly | 75 % | 73 % — 41 vs 40 of 55, equivalent |
-| warm, model-loaded median page | **99 ms** (66 ms with fp16) | 189 ms |
+| character error rate | 0.0027 | 0.0037 |
+| word error rate | 0.0238 | 0.0346 |
+| pages read exactly | 46/55 | 44/55 |
+| warm, model-loaded median page | 108.1 ms (80.3 ms with fp16) | 219.8 ms |
 
-The same PP-OCRv6 medium detector/recognizer tier underpins both sides, though
-VulkanOCR uses the converted ncnn graphs and also runs its catalogued
-text-line orientation graph. The PaddleOCR column is
-`paddleocr 3.7.0` on `paddlepaddle 3.2.2` with oneDNN on — its best CPU
-configuration; on paddlepaddle 3.3 the PIR→oneDNN converter refuses every
-PP-OCR graph, which is why the `paddle` extra pins `<3.3`. Every row is
-produced by a committed runner and `benchmarks/compare_engines.py`, from one
-generation of the corpus rerun on 2026-08-25 after orientation correction and
-whitespace reconstruction landed.
+Both use the PP-OCRv6 medium detector and recognizer. VulkanOCR uses the ncnn
+conversions and a text-line orientation graph. PaddleOCR 3.7.0 runs with
+PaddlePaddle 3.2.2 and oneDNN enabled. The benchmark renders five texts across
+eleven variants including fonts, size, rotation, blur, noise, JPEG and fading.
+The rotation canvas expands to retain the full text.
 
-55 rendered pages with exact ground truth, five texts across eleven
-degradations — sizes, fonts, skew, blur, noise, JPEG and a faded scan. The
-corpus generator, the scorer and every runner are in [`benchmarks/`](benchmarks), so the
-numbers can be reproduced rather than believed. [`docs/benchmarks.md`](docs/benchmarks.md) records how
-they were taken. The fixed canvas clips text on the 12° skew pages, so their
-scores include errors for text outside the image.
+The corpus, runners and scorer live in [benchmarks/](benchmarks).
+[Benchmark notes](docs/benchmarks.md) give the configuration, corpus identity,
+per-variant results and limits of this synthetic comparison.
 
 ## What it is
 
@@ -59,8 +51,7 @@ docs/               benchmarks, engine notes, whitespace contract, and historica
 samples/            the images the README and tests quote
 ```
 
-Dependencies are `ncnn`, `numpy` and `opencv` — no PaddlePaddle, no ONNX, no
-polygon clipper.
+Runtime dependencies are ncnn, NumPy, OpenCV and FontTools Unicode script data.
 
 ## Install
 
@@ -157,8 +148,7 @@ and bidirectional limits are documented in
 [docs/whitespace.md](docs/whitespace.md). It cannot recover a space lost inside
 one recognition region.
 
-The [project ledger](TODO.md) tracks OCR, worker and measurement findings,
-along with the prerequisites for Hebrew recognition, validated int8 artifacts
+The [project ledger](TODO.md) tracks the outstanding prerequisites for Hebrew recognition, validated int8 artifacts
 and a checksum-pinned component model store.
 
 Known icon readings can be filtered without banning CJK globally by supplying

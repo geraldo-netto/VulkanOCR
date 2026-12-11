@@ -114,6 +114,8 @@ def decode_ctc(logits: np.ndarray, characters, offset: int = 1) -> tuple[str, fl
     (offset 0). Getting this wrong shifts every character by one and produces
     fluent-looking nonsense, so it is stated per model rather than guessed.
     """
+    if logits.ndim != 2 or logits.shape[0] == 0:
+        raise RecognitionOutputError(f"expected nonempty CTC matrix, got {logits.shape}")
     expected_classes = len(characters) + offset
     actual_classes = logits.shape[-1]
     if actual_classes != expected_classes:

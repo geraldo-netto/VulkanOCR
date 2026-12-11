@@ -31,6 +31,8 @@ def test_the_loop_warms_first_measures_each_case_and_writes_the_document(tmp_pat
             "selection": {"model": "B"},
         },
     ]
+    for case in cases:
+        (corpus / case["image"]).write_bytes(case["id"].encode())
     seen = []
 
     def read(path, _case) -> list[str]:
@@ -59,6 +61,7 @@ def test_the_loop_warms_first_measures_each_case_and_writes_the_document(tmp_pat
         "id",
         "variant",
         "ms",
+        "image_sha256",
         "truth_lines",
         "observed_lines",
         "selection",
@@ -86,11 +89,14 @@ def test_an_empty_results_document_is_refused_by_engine_name(tmp_path):
         json.dumps({"engine": "went/nowhere", "device": "CPU", "rows": []}), encoding="utf-8"
     )
     manifest = tmp_path / "ground-truth.json"
+    source = pathlib.Path(__file__).resolve().parents[1] / "samples/corpus/ground-truth.json"
+    case = json.loads(source.read_text())["cases"][0]
+    case.update(id="expected", variant="clean")
     manifest.write_text(
         json.dumps(
             {
                 "schema_version": SCHEMA_VERSION,
-                "cases": [{"id": "expected", "variant": "clean"}],
+                "cases": [case],
             }
         ),
         encoding="utf-8",

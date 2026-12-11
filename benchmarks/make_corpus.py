@@ -737,10 +737,15 @@ def make_orientation_samples(
 def skew(array, degrees):
     height, width = array.shape[:2]
     matrix = cv2.getRotationMatrix2D((width / 2, height / 2), degrees, 1.0)
+    cosine, sine = abs(matrix[0, 0]), abs(matrix[0, 1])
+    rotated_width = math.ceil(width * cosine + height * sine) + 2
+    rotated_height = math.ceil(width * sine + height * cosine) + 2
+    matrix[0, 2] += (rotated_width - width) // 2
+    matrix[1, 2] += (rotated_height - height) // 2
     return cv2.warpAffine(
         array,
         matrix,
-        (width, height),
+        (rotated_width, rotated_height),
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(255, 255, 255),
     )

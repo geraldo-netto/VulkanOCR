@@ -177,3 +177,43 @@ def test_duplicate_or_strongly_overlapping_regions_are_not_concatenated():
     result = assemble_result("GPU", [(region, ("same", 0.9)), (region, ("same", 0.9))])
 
     assert [line.text for line in result.lines] == ["same", "same"]
+
+
+def test_skewed_pair_membership_is_symmetric():
+    """VOCR-0142"""
+    from vulkanocr import OcrLine, reconstruct_whitespace
+
+    a = OcrLine("A", 1, 1, 50, 30, 10, 80, 90, False)
+    b = OcrLine("B", 1, 1, 137, 32, 10, 80, 100, False)
+    assert len(reconstruct_whitespace([a, b])) == len(reconstruct_whitespace([b, a])) == 1
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_joined_rectangle_contains_every_source_corner(vertical):
+    """VOCR-0143"""
+    import cv2
+
+    from vulkanocr import OcrLine, reconstruct_whitespace
+
+    def corners(line):
+        return cv2.boxPoints(
+            ((line.center_x, line.center_y), (line.thickness, line.length), line.angle)
+        )
+
+    angle = 0 if vertical else 90
+    dx, dy = (-2, 87) if vertical else (87, 2)
+    a = OcrLine("A", 1, 1, 50, 30, 10, 80, angle, vertical)
+    b = OcrLine("B", 1, 1, 50 + dx, 30 + dy, 10, 80, angle + 10, vertical)
+    (joined,) = reconstruct_whitespace([a, b])
+    for line in (a, b):
+        for point in corners(line):
+            assert cv2.pointPolygonTest(corners(joined), tuple(map(float, point)), True) >= -1e-4
+
+
+def test_neighbour_cannot_bridge_coincident_fragments():
+    """VOCR-0163"""
+    a = (_region(22, 20, length=40, thickness=10), ("A", 1))
+    b = (_region(66, 20, length=40, thickness=10), ("B", 1))
+    c = (_region(110, 20, length=40, thickness=10), ("C", 1))
+    assert len(assemble_result("gpu", [a, a, b]).lines) >= 2
+    assert len(assemble_result("gpu", [a,b,c]).lines) == 1

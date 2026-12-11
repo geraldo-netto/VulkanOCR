@@ -39,6 +39,10 @@ def main() -> int:
             cpu_result = cpu_engine.read(rgb)
         cpu = (time.perf_counter() - start) / 3
 
+    if [line.text for line in vulkan_result.lines] != [line.text for line in cpu_result.lines]:
+        print("CPU and Vulkan decoded text differs", file=sys.stderr)
+        return 1
+    print("Decoded text matches")
     print(
         f"{name}: vulkan {vulkan * 1000:.0f} ms ({len(vulkan_result.lines)} lines) | "
         f"ncnn cpu {cpu * 1000:.0f} ms ({len(cpu_result.lines)} lines)"

@@ -8,17 +8,18 @@ is retained as a benchmark seam, not an automatic CPU fallback.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from operator import index
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .detection import DetectionOutputError, detect_regions
-from .device import VulkanDevice, select_hardware_device
+from .device import VulkanDevice, pinned_hardware_device, select_hardware_device
 from .inference import NcnnInferenceError
 from .layout import reconstruct_whitespace
-from .options import InferenceOptions, Precision
+from .options import InferenceOptions, Precision, options_for_precision
 from .orientation import OrientationOutputError, classify_patch_orientation, rotate_patch
 from .policy import FalsePositivePolicy, RecognitionContext
 from .recognition import (
@@ -132,6 +133,7 @@ class OcrLine:
     length: float
     angle: float
     vertical: bool
+    reverse_axis: bool = False
 
     def bounding_box(self) -> tuple[float, float, float, float]:
         """Axis-aligned ``(left, top, right, bottom)`` enclosing the line."""
@@ -198,8 +200,11 @@ class OcrEngine:
         self._options = options if options is not None else InferenceOptions()
         # A caller may pin a specific device — the parallel engine builds one
         # engine per card — otherwise the most capable one is selected.
-        self._device = device if device is not None else select_hardware_device(runtime)
-        self._characters = self._load_dictionary(models.dictionary)
+        self._check_precision(nets)
+        self._device = self._resolve_device(runtime, device)
+        self._characters = self._load_dictionary(
+            models.dictionary, models.dictionary_includes_blank
+        )
         self._false_positive_policy = false_positive_policy
         self._recognition_context = recognition_context
         # A caller may ask for half an engine (VOCR-0042): a pool worker only
@@ -284,12 +289,17 @@ class OcrEngine:
             patch = crop_region(rgb, region)
             if patch.size:
                 if self._ori is not None:
-                    patch = self.orient(patch)
+                    degrees = self._orientation(patch)
+                    patch = rotate_patch(patch, degrees)
+                    region = replace(region, reverse_axis=region.corrected_reverse_axis(degrees))
                 pairs.append((region, patch))
         return pairs
 
     def orient(self, patch: np.ndarray) -> np.ndarray:
         """Rotate a rectified line to the recognizer's expected direction."""
+        return rotate_patch(patch, self._orientation(patch))
+
+    def _orientation(self, patch: np.ndarray) -> int:
         self._validated_patch(patch)
         if self._ori is None:
             raise OcrEngineError(
@@ -307,7 +317,7 @@ class OcrEngine:
             raise OcrEngineError("orientation-output-invalid", str(error)) from error
         except NcnnInferenceError as error:
             raise self._stable_inference_error(error) from error
-        return rotate_patch(patch, degrees)
+        return degrees
 
     def recognise(self, patch: np.ndarray) -> tuple[str, float]:
         """One rectified patch through the recognition net and the CTC decode."""
@@ -384,7 +394,9 @@ class OcrEngine:
     @staticmethod
     def _validated_target_size(target_size: Any) -> int:
         try:
-            value = int(target_size)
+            if isinstance(target_size, (bool, np.bool_)):
+                raise TypeError("boolean size")
+            value = index(target_size)
         except (TypeError, ValueError) as error:
             raise OcrEngineError(
                 "target-size-invalid", "target_size must be a positive integer"
@@ -401,6 +413,28 @@ class OcrEngine:
             false_positive_policy=self._false_positive_policy,
             recognition_context=self._recognition_context,
         )
+
+    def _resolve_device(self, runtime, device):
+        if device is None:
+            return select_hardware_device(runtime)
+        if self._options.use_vulkan_compute:
+            return pinned_hardware_device(runtime, device)
+        return device
+
+    def _check_precision(self, nets: tuple[str, ...]) -> None:
+        requirements = {
+            "det": self._models.detector_required_precision,
+            "rec": self._models.recognizer_required_precision,
+        }
+        for name in nets:
+            precision = requirements.get(name)
+            if precision is None:
+                continue
+            expected = options_for_precision(precision)
+            if self._options != replace(
+                expected, use_vulkan_compute=self._options.use_vulkan_compute
+            ):
+                raise OcrEngineError("precision-mismatch", f"{name} requires {precision}")
 
     def _load_net(self, param: Path):
         net = self._runtime.Net()
@@ -421,7 +455,7 @@ class OcrEngine:
         return net
 
     @staticmethod
-    def _load_dictionary(path: Path) -> tuple[str, ...]:
+    def _load_dictionary(path: Path, includes_blank: bool = False) -> tuple[str, ...]:
         """One class per line — including the final literal-space class.
 
         Not ``splitlines()`` and not ``strip()``: every keys file ends with a
@@ -431,11 +465,17 @@ class OcrEngine:
         has one and the packaged copy does not — so exactly one final empty
         entry is dropped when present.
         """
-        characters = Path(path).read_text(encoding="utf-8").split("\n")
+        try:
+            contents = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise OcrEngineError("dictionary-invalid", f"{path}: {error}") from error
+        characters = contents.split("\n")
         if characters and characters[-1] == "":
             characters.pop()
-        if len(characters) < 2:
-            raise OcrEngineError("dictionary-invalid", "dictionary has fewer than two classes")
+        if not all(characters[int(includes_blank) :]) or len(characters) <= int(includes_blank):
+            raise OcrEngineError(
+                "dictionary-invalid", f"{path}: empty character class list or entry"
+            )
         return tuple(characters)
 
 
@@ -478,6 +518,7 @@ def assemble_result(
                 length=region.height,
                 angle=region.angle,
                 vertical=region.vertical,
+                reverse_axis=region.reverse_axis,
             )
         )
     lines.sort(key=lambda line: (line.center_y, line.center_x))

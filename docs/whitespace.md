@@ -24,9 +24,10 @@ Two regions can belong to the same visual line only when all of these hold:
 These conservative limits keep duplicate/strongly overlapping boxes, nearby
 columns, and separate rows independent while admitting the modest overlap DB
 unclip adds around neighbouring fragments.
-Eligible neighbours form a visual-line component. Left-to-right components are
-ordered forward on the canonical axis; components containing only strong
-right-to-left text are ordered backward. Characters inside each recognition
+Neighbour tests use the mean of the two axes. A component joins only if its
+adjacent fragments in projected order still pass the geometry checks.
+The crop transform and orientation classifier determine the forward reading
+axis in page coordinates. Right-to-left components reverse that order. Characters inside each recognition
 are never reversed. Mixed strong left-to-right/right-to-left fragments stay
 separate because correct bidirectional layout needs more information than the
 detector rectangles provide.

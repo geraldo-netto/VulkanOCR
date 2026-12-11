@@ -7,6 +7,7 @@ implementations, including restoration of DB's unclip rule.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -46,6 +47,13 @@ class TextRegion:
     angle: float
     vertical: bool
     score: float
+    reverse_axis: bool = False
+
+    def corrected_reverse_axis(self, degrees: int) -> bool:
+        # crop_region uses corner 0 -> 1 for horizontal and 2 -> 3 for vertical.
+        radians = math.radians(self.angle)
+        forward = math.cos(radians) if self.vertical else math.sin(radians)
+        return (forward < 0) != (degrees == 180)
 
     def rotated_rect(self):
         return ((self.center_x, self.center_y), (self.width, self.height), self.angle)
@@ -107,6 +115,8 @@ def _probability_map(output, expected_height: int, expected_width: int) -> np.nd
         )
     if not np.isfinite(tensor).all():
         raise DetectionOutputError("detection output contains non-finite values")
+    if tensor.min() < 0 or tensor.max() > 1:
+        raise DetectionOutputError("detector probability outside [0, 1]")
     return tensor[0]
 
 
@@ -128,6 +138,9 @@ def _regions(
     wpad: int,
     hpad: int,
 ) -> list[TextRegion]:
+    height, width = probability.shape
+    x, y = wpad // 2, hpad // 2
+    probability = probability[y:y + height - hpad, x:x + width - wpad]
     bitmap = (probability > BINARY_THRESHOLD).astype(np.uint8) * 255
     contours, _ = cv2.findContours(bitmap, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     regions = []
@@ -141,7 +154,7 @@ def _regions(
         score = _contour_score(probability, contour)
         if score < BOX_THRESHOLD:
             continue
-        (cx, cy), (rw, rh), angle = _original_rect(contour, scale_x, scale_y, wpad, hpad)
+        (cx, cy), (rw, rh), angle = _original_rect(contour, scale_x, scale_y, 0, 0)
         if max(rw, rh) < MIN_SIZE_FACTOR:
             continue
         rw, rh, angle, vertical = _oriented(rw, rh, angle)

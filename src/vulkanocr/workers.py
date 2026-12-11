@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import multiprocessing as mp
 import time
 from dataclasses import dataclass
+from multiprocessing.connection import Connection
+from multiprocessing.queues import Queue as ProcessQueue
 from queue import Empty
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -34,8 +37,33 @@ def _message_wait(deadline: float | None, timeout_error: tuple[str, str] | None)
     return min(0.5, remaining)
 
 
+@runtime_checkable
+class _RequestQueuePipe(Protocol):
+    _reader: Connection
+    _ignore_epipe: bool
+
+
+def _release_parent_reader(channel: Any) -> None:
+    """Only the child reads requests. Drop the local pipe end after spawn copies it."""
+    if isinstance(channel, _RequestQueuePipe):
+        # multiprocessing.Queue has no public half-close. Leaving this copy open
+        # leaves a full pipe's writer blocked after the child exits.
+        channel._reader.close()
+        channel._ignore_epipe = True
+
+
+def _close_request_channel(channel: Any) -> None:
+    channel.close()
+    if isinstance(channel, ProcessQueue):
+        # The child has exited and the parent holds no reader. Pending writes
+        # can now finish or see EPIPE, so the feeder can be joined safely.
+        channel.join_thread()
+    else:
+        channel.cancel_join_thread()
+
+
 def _positive_timeout(name: str, value: float) -> float:
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be positive")
     return value
 
@@ -150,6 +178,7 @@ class MultiprocessingWorkerFleet:
         self._inflight: dict[tuple[int, int], _InFlightJob] = {}
         self._response_timeout_s = response_timeout_s
         self._closed = False
+        self._generation: int | None = None
         try:
             for device in devices:
                 channel = self._context.Queue()
@@ -164,6 +193,7 @@ class MultiprocessingWorkerFleet:
                     channel.close()
                     channel.cancel_join_thread()
                     raise
+                _release_parent_reader(channel)
                 self._requests[device.index] = channel
                 self._processes[device.index] = process
             ready_deadline = time.monotonic() + ready_timeout_s
@@ -206,6 +236,11 @@ class MultiprocessingWorkerFleet:
             raise OcrEngineError(
                 "worker-unavailable", f"worker {device_index} is unavailable"
             ) from None
+        # Reads dispatch exclusively. Replies from an abandoned page can still arrive,
+        # but their deadlines must never revoke a grant belonging to the next page.
+        if self._generation != generation:
+            self._inflight.clear()
+            self._generation = generation
         channel.put((generation, crop_index, patch))
         self._inflight[generation, crop_index] = _InFlightJob(
             device_index,
@@ -284,35 +319,40 @@ class MultiprocessingWorkerFleet:
         self._inflight = {
             key: job for key, job in self._inflight.items() if job.device_index != index
         }
-        channel = self._requests.pop(index, None)
-        if channel is not None:
-            channel.close()
-            channel.cancel_join_thread()
-        process = self._processes.pop(index, None)
-        if process is not None:
-            if force and process.is_alive():
-                process.terminate()
+        process = self._processes[index]
+        if force and process.is_alive():
+            process.terminate()
+        process.join(timeout=10)
+        if process.is_alive():
+            process.terminate()
             process.join(timeout=10)
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=10)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=10)
+        if process.is_alive():
+            raise OcrEngineError("worker-shutdown", f"GPU worker {index} has not exited")
+        process.close()
+        del self._processes[index]
+        _close_request_channel(self._requests.pop(index))
 
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
         for channel in self._requests.values():
             channel.put(None)
-        for process in self._processes.values():
-            process.join(timeout=10)
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=10)
-        for channel in self._requests.values():
-            channel.close()
-            channel.cancel_join_thread()
+        failures = []
+        for index in tuple(self._processes):
+            try:
+                self._retire(index)
+            except OcrEngineError as error:
+                failures.append(error)
+        if failures:
+            raise failures[0]
         self._replies.close()
         self._replies.cancel_join_thread()
+        # The parent only reads this queue, so no local feeder owns its endpoints.
+        del self._replies
+        self._closed = True
 
 
 __all__ = ["MultiprocessingWorkerFleet", "WorkerAnswer", "WorkerFleet", "worker_main"]

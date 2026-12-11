@@ -438,3 +438,106 @@ class TestInferenceOptionsAreApplied:
         ):
             assert all(not hasattr(net, "vulkan_device") for net in built)
             assert all(net.opt.use_vulkan_compute is False for net in built)
+
+
+@pytest.fixture
+def model_pair(tmp_path):
+    from vulkanocr.engine import OcrModels
+
+    for name in ("det", "rec"):
+        (tmp_path / f"{name}.param").touch()
+        (tmp_path / f"{name}.bin").touch()
+    keys = tmp_path / "keys.txt"
+    keys.write_text("A\nB\n")
+    return OcrModels(tmp_path / "det.param", tmp_path / "rec.param", keys)
+
+
+def review_runtime():
+    runtime = FakeRuntime([FakeInfo("gpu", 0), FakeInfo("software", 3)])
+    runtime.Net = _FakeNet
+    return runtime
+
+
+@pytest.mark.parametrize("index", [1, 2, -1])
+def test_explicit_device_must_resolve_to_hardware(model_pair, index):
+    """VOCR-0132"""
+    from vulkanocr import OcrEngine
+    from vulkanocr.device import VulkanDevice
+
+    with pytest.raises(HardwareVulkanUnavailableError):
+        OcrEngine(model_pair, runtime=review_runtime(), device=VulkanDevice(index, "gpu", 0))
+    with OcrEngine(
+        model_pair, runtime=review_runtime(), device=VulkanDevice(0, "gpu", 0)
+    ) as engine:
+        assert engine.device_name == "gpu"
+
+
+@pytest.mark.parametrize("value", [True, 1.9, float("inf")])
+def test_target_size_refuses_coercion(model_pair, value):
+    """VOCR-0159"""
+    from vulkanocr import OcrEngine, OcrEngineError
+
+    with pytest.raises(OcrEngineError, match="target-size-invalid"):
+        OcrEngine(model_pair, runtime=review_runtime(), target_size=value)
+
+
+def test_precision_applies_to_loaded_components(model_pair):
+    """VOCR-0147"""
+    from dataclasses import replace
+
+    from vulkanocr import InferenceOptions, OcrEngine, OcrEngineError
+
+    models = replace(
+        model_pair, recognizer_required_precision="int8", detector_required_precision="fp32"
+    )
+    runtime = review_runtime()
+    with pytest.raises(OcrEngineError, match="precision"):
+        OcrEngine(models, runtime=runtime)
+    with OcrEngine(models, runtime=runtime, nets=("det",)):
+        pass
+    with OcrEngine(models, runtime=runtime, nets=("rec",), options=InferenceOptions.int8()):
+        pass
+
+
+@pytest.mark.parametrize("failure", ["decode", "io"])
+def test_dictionary_read_failure_is_stable(model_pair, monkeypatch, failure):
+    """VOCR-0148"""
+    from pathlib import Path
+
+    from vulkanocr import OcrEngine, OcrEngineError
+
+    model_pair.dictionary.write_bytes(b"\xff")
+    if failure == "io":
+
+        def denied(*args, **kwargs):
+            raise PermissionError("test denial")
+
+        monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(OcrEngineError, match="dictionary-invalid") as caught:
+        OcrEngine(model_pair, runtime=review_runtime())
+    assert str(model_pair.dictionary) in str(caught.value)
+
+
+@pytest.mark.parametrize("includes_blank", [False, True])
+def test_dictionary_allows_one_usable_character(model_pair, includes_blank):
+    """VOCR-0149"""
+    from dataclasses import replace
+
+    from vulkanocr import OcrEngine, OcrEngineError
+
+    models = replace(model_pair, dictionary_includes_blank=includes_blank)
+    models.dictionary.write_text(("\n" if includes_blank else "") + "A\n")
+    with OcrEngine(models, runtime=review_runtime()) as engine:
+        assert engine.decode(np.array([[0, 1]]))[0] == "A"
+    models.dictionary.write_text("\n" if includes_blank else "")
+    with pytest.raises(OcrEngineError, match="dictionary-invalid"):
+        OcrEngine(models, runtime=review_runtime())
+
+
+def test_explicit_hardware_identity_must_still_match(model_pair):
+    """VOCR-0132. A stale index can now point at another hardware GPU."""
+    from vulkanocr import OcrEngine
+    from vulkanocr.device import VulkanDevice
+
+    with pytest.raises(HardwareVulkanUnavailableError):
+        OcrEngine(model_pair, runtime=review_runtime(), device=VulkanDevice(0, "old GPU", 0))

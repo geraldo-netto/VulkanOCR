@@ -56,3 +56,21 @@ def test_confidence_boundary_and_configuration_are_validated():
     assert policy.decide("花", 0.6, latin).accepted
     with pytest.raises(ValueError, match="between 0 and 1"):
         FalsePositivePolicy(below_confidence=1.1)
+
+
+@pytest.mark.parametrize(
+    ("tag", "script"), [("az-Arab", "Arab"), ("az-Latn", "Latn"), ("az", "Latn")]
+)
+def test_explicit_script_precedes_language_default(tag, script):
+    """VOCR-0150"""
+    assert RecognitionContext(page_languages=frozenset({tag})).expected_scripts == {script}
+
+
+def test_script_detection_ignores_punctuation_and_covers_supplementary_han():
+    """VOCR-0151"""
+    assert scripts_in_text("[") == set()
+    assert scripts_in_text("𠀀") == {"Hani"}
+    policy = FalsePositivePolicy(frozenset({"花["}))
+    assert not policy.decide(
+        "花[", 0.1, RecognitionContext(page_languages=frozenset({"en"}))
+    ).accepted

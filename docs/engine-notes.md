@@ -32,7 +32,7 @@ tests/            device policy and engine lifecycle (fake runtime),
 The default model set is **`v6-medium`**. Override per run with
 `--models v6-tiny|v6-small|v5-mobile`.
 
-Dependencies: `ncnn`, `numpy`, `opencv`. No PaddlePaddle imports and no
+Dependencies include ncnn, NumPy, OpenCV and FontTools Unicode script data. No PaddlePaddle imports and no
 upstream modification. Models come from two third-party ncnn ports of
 PaddlePaddle's Apache-2.0 weights: Avafly (MIT) for PP-OCRv6, nihui (BSD-3)
 for PP-OCRv5. Avafly also supplies the PP-LCNet orientation graph used by the
@@ -41,8 +41,7 @@ v6 profiles. Neither upstream is modified.
 By default fp16 packed/storage/arithmetic are all disabled for the measured
 fp32 baseline. `InferenceOptions` states fp16 and int8 policy for every net;
 `--precision fp32|fp16|int8` exposes the same choice in the CLI and corpus
-runner. fp16 reduced the warm, end-to-end corpus p50 from 99 ms to 66 ms
-(1.5×) at no measured accuracy cost (`docs/benchmarks.md`); int8 requires a
+runner. fp16 reduced the warm, end-to-end corpus p50 from 108.1 ms to 80.3 ms at no measured accuracy cost (`docs/benchmarks.md`); int8 requires a
 quantized graph and does not transform the float catalog entries. No quantized
 profile is currently catalogued.
 
@@ -54,11 +53,11 @@ profile is currently catalogued.
 .venv/bin/python -m pytest -q
 ```
 
-## Evidence (2026-08-25, this host)
+## Evidence on the RX 6600 XT
 
-- The 55-page corpus rerun measures v6-medium at CER 0.0159, WER 0.0390,
-  75 % exact, and 99 ms p50; fp16 produces identical text scores at 66 ms p50.
-- The 585×770 applet screenshot contains 46 detector crops, assembled into 42
+- The 2026-12-11 run read 46 of 55 pages exactly with v6-medium. The fp32
+  and fp16 results share CER 0.0027 and WER 0.0238.
+- In the 2026-08-25 run the 585×770 applet screenshot contains 46 detector crops, assembled into 42
   lines after whitespace reconstruction, at a 665 ms median over three warm
   reads on `AMD Radeon RX 6600 XT (RADV NAVI23)`.
 - The CLI attributes DRM fdinfo engine deltas to the selected device when the
@@ -72,11 +71,11 @@ profile is currently catalogued.
 
 | profile | CER | WER | p50 |
 | --- | --- | --- | --- |
-| v6-medium fp32 | 0.0159 | 0.0390 | 99 ms |
-| v6-medium fp16 | 0.0159 | 0.0390 | 66 ms |
-| v6-small fp32 | 0.0181 | 0.0368 | 47 ms |
-| v6-tiny fp32 | 0.0163 | 0.0639 | 26 ms |
-| v5-mobile fp32 | 0.0351 | 0.1017 | 45 ms |
+| v6-medium fp32 | 0.0027 | 0.0238 | 108.1 ms |
+| v6-medium fp16 | 0.0027 | 0.0238 | 80.3 ms |
+| v6-small fp32 | 0.0021 | 0.0195 | 61.6 ms |
+| v6-tiny fp32 | 0.0048 | 0.0476 | 32.0 ms |
+| v5-mobile fp32 | 0.0135 | 0.0768 | 55.9 ms |
 
 These are aggregate corpus numbers, not model-only throughput: detection,
 orientation, recognition and assembly are included in VulkanOCR rows. See
@@ -106,6 +105,8 @@ each measured rather than assumed (numbers in `docs/benchmarks.md`):
   the survivors carry the next read, down to the primary-engine fallback.
 - On a machine with one hardware device the pool builds no fleet at all: it
   is the primary engine, with the same answers.
+
+An overlapping pool read raises `reader-busy` before dispatch. Close waits for the active read.
 
 Correctness is device-count-independent: lines return in `OcrEngine.read`'s
 order, and the live suite asserts the pool's text equals the single engine's.

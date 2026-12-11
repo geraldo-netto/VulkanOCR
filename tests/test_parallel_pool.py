@@ -370,3 +370,33 @@ def test_detection_parent_and_lazy_fallback_release_every_loaded_net():
     assert [engine.nets for engine in engines] == [("det",), ("rec",)]
     assert all(engine.closed for engine in engines)
     assert fleet.closed is True
+
+
+def test_overlapping_read_refuses_before_submitting_work(monkeypatch):
+    """VOCR-0134. Reenter during detection to model a second caller."""
+    from vulkanocr import OcrEngineError
+
+    pool, primary, _ = _pool(FakeFleet({}, [], {}), [])
+    page = np.zeros((4, 4, 3), np.uint8)
+    original = primary.crops
+
+    def overlapping(image):
+        monkeypatch.setattr(primary, "crops", original)
+        with pytest.raises(OcrEngineError, match="reader-busy"):
+            pool.read(image)
+        return []
+
+    monkeypatch.setattr(primary, "crops", overlapping)
+    assert pool.read(page).lines == ()
+    assert pool.read(page).lines == ()
+
+
+@pytest.mark.parametrize("remaining", [{}, {1: "other GPU"}])
+def test_primary_stays_visible_after_recognizer_retirement(remaining):
+    """VOCR-0140"""
+    fleet = FakeFleet(dict.fromkeys(remaining, 1), [], remaining)
+    pool, _, _ = _pool(fleet, [])
+    assert pool.devices[0].name == "Fast GPU"
+    assert pool.read(np.zeros((1, 1, 3), np.uint8)).device_name == " + ".join(
+        ["Fast GPU", *remaining.values()]
+    )

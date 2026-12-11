@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any, Protocol
 
 import numpy as np
@@ -136,6 +137,7 @@ class ParallelOcr:
         self._fallback: PrimaryEngine | None = None
         self._generation = 0
         self._closed = False
+        self._read_lock = Lock()
         self._false_positive_policy = false_positive_policy
         self._recognition_context = recognition_context
 
@@ -149,15 +151,16 @@ class ParallelOcr:
 
     @property
     def device_names(self) -> tuple[str, ...]:
-        if self._fleet is None:
-            return (self._primary.device_name,)
-        return self._fleet.device_names
+        return tuple(device.name for device in self.devices)
 
     @property
     def devices(self) -> tuple[VulkanDevice, ...]:
         if self._fleet is None:
             return self._primary.devices
-        return self._fleet.devices
+        devices = {device.index: device for device in self._primary.devices}
+        for device in self._fleet.devices:
+            devices.setdefault(device.index, device)
+        return tuple(devices.values())
 
     @property
     def device_name(self) -> str:
@@ -165,6 +168,16 @@ class ParallelOcr:
 
     def read(self, rgb: np.ndarray) -> OcrResult:
         """Recognise every text line, crops shared across active workers."""
+        if not self._read_lock.acquire(blocking=False):
+            raise OcrEngineError("reader-busy", "another operation owns this reader")
+        try:
+            if self._closed:
+                raise OcrEngineError("reader-closed", "this reader is closed")
+            return self._read_page(rgb)
+        finally:
+            self._read_lock.release()
+
+    def _read_page(self, rgb: np.ndarray) -> OcrResult:
         self._generation += 1
         generation = self._generation
         pairs = self._primary.crops(rgb)
@@ -226,14 +239,17 @@ class ParallelOcr:
         return results
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._fleet is not None:
-            self._fleet.close()
-        if self._fallback is not None:
-            self._fallback.close()
-        self._primary.close()
+        with self._read_lock:
+            was_closed = self._closed
+            self._closed = True
+            if self._fleet is not None:
+                self._fleet.close()
+                self._fleet = None
+            elif was_closed:
+                return
+            if self._fallback is not None:
+                self._fallback.close()
+            self._primary.close()
 
     def __enter__(self) -> ParallelOcr:
         return self

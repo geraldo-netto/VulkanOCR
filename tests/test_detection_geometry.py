@@ -260,3 +260,15 @@ class TestCropRegion:
         assert patch.shape[0] == 48
         assert 600 < patch.shape[1] < 800  # 48 * 300/20 = 720
         assert patch[24, patch.shape[1] // 2].tolist() == [0, 0, 0]  # the bar is inside
+
+
+def test_padding_is_excluded_before_contour_fitting():
+    """VOCR-0144"""
+    from vulkanocr.detection import _regions
+
+    plane = np.zeros((32, 32), np.float32)
+    plane[1:8, 5:14] = 1
+    assert _regions(plane, 1, 1, 0, 24) == []
+    plane[8:17, 5:14] = 1
+    (region,) = _regions(plane, 1, 1, 0, 24)
+    assert region.center_y == pytest.approx(2)

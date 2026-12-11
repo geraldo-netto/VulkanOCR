@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +16,7 @@ def load_manifest(path: Path) -> dict:
         raise ValueError(f"{path}: expected corpus schema version {SCHEMA_VERSION}")
     if not isinstance(document.get("cases"), list):
         raise ValueError(f"{path}: cases must be an array")
+    validate_manifest(document)
     return document
 
 
@@ -31,6 +33,11 @@ def require_engine_selections(cases: list[dict], engine: str) -> list[dict]:
     if missing:
         raise ValueError(f"no {engine} model is declared for cases {missing}")
     return [case["recognition"][engine] for case in cases]
+
+
+def image_sha256(path: Path) -> str:
+    with path.open("rb") as image:
+        return hashlib.file_digest(image, "sha256").hexdigest()
 
 
 def validate_manifest(document: dict) -> None:

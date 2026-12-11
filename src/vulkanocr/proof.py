@@ -12,6 +12,7 @@ import contextlib
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Literal
 
 from .device import VulkanDevice
 
+PCI_ROOT = Path('/sys/bus/pci/devices')
 SAMPLE_INTERVAL_S = 0.02
 ProofScope = Literal["process", "system"]
 FdinfoSnapshot = dict[tuple[str, str, str], tuple["ProofDevice", dict[str, int]]]
@@ -120,7 +122,7 @@ def _busy_device(path: Path) -> ProofDevice:
 
 
 def system_busy_result(
-    devices: Sequence[VulkanDevice], samples: dict[Path, list[int]]
+    devices: Sequence[VulkanDevice], samples: dict[Path, list[int]], *, pci_root: Path = PCI_ROOT
 ) -> ProofResult:
     """Convert AMD's system-wide counter samples into attributable state."""
     selected = tuple(ProofDevice.from_vulkan(device) for device in devices)
@@ -156,14 +158,14 @@ def system_busy_result(
     identity_samples = tuple(
         ProofSample(device, "gpu_busy_percent", 0) for device in path_devices.values()
     )
-    if _has_ambiguous_pci_identity(selected, identity_samples):
+    if _has_ambiguous_pci_identity(selected, identity_samples, pci_root):
         return ProofResult(
             provider="amd-gpu-busy-percent",
             scope="system",
             selected_devices=selected,
             samples=proof_samples,
             supported=False,
-            unavailable_reason="multiple DRM devices share the selected PCI identity",
+            unavailable_reason="cannot uniquely match the selected devices to PCI inventory",
         )
     if not any(samples[path] for path in matching_paths):
         return ProofResult(
@@ -185,8 +187,14 @@ def system_busy_result(
 
 
 def _has_ambiguous_pci_identity(
-    selected: tuple[ProofDevice, ...], samples: tuple[ProofSample, ...]
+    selected: tuple[ProofDevice, ...], samples: tuple[ProofSample, ...], pci_root: Path
 ) -> bool:
+    try:
+        inventory = Counter(
+            (_read_hex(node / "vendor"), _read_hex(node / "device")) for node in pci_root.iterdir()
+        )
+    except OSError:
+        return True
     for device in selected:
         identity = (device.vendor_id, device.device_id)
         if None in identity:
@@ -199,14 +207,27 @@ def _has_ambiguous_pci_identity(
             for sample in samples
             if (sample.device.vendor_id, sample.device.device_id) == identity
         }
-        if len(nodes) > selected_count:
+        if nodes and (inventory[identity] != selected_count or len(nodes) > selected_count):
             return True
     return False
 
 
+def _client_counters(text: str, include_memory: bool) -> dict[str, int]:
+    counters = {
+        metric: int(value)
+        for metric, value in re.findall(r"^(drm-engine-[^:]+):\s+(\d+)\s+ns", text, re.M)
+    }
+    if include_memory:
+        for metric, value in re.findall(r"^(drm-memory-[^:]+):\s+(\d+)\s+KiB", text, re.M):
+            counters[metric] = int(value)
+    return counters
+
+
 def drm_fdinfo_snapshot(
     fdinfo_root: Path = Path("/proc/self/fdinfo"),
-    pci_root: Path = Path("/sys/bus/pci/devices"),
+    pci_root: Path = PCI_ROOT,
+    *,
+    include_memory: bool = False,
 ) -> FdinfoSnapshot:
     """Read one de-duplicated snapshot of per-process DRM engine counters."""
     clients: FdinfoSnapshot = {}
@@ -224,10 +245,7 @@ def drm_fdinfo_snapshot(
         pdev = _fdinfo_field(text, "drm-pdev")
         if driver is None or client is None or pdev is None:
             continue
-        counters = {
-            metric: int(value)
-            for metric, value in re.findall(r"^(drm-engine-[^:]+):\s+(\d+)\s+ns", text, re.M)
-        }
+        counters = _client_counters(text, include_memory)
         if not counters:
             continue
         device_path = pci_root / pdev
@@ -266,20 +284,17 @@ def process_fdinfo_result(
     devices: Sequence[VulkanDevice],
     before: FdinfoSnapshot,
     after: FdinfoSnapshot,
+    *, pci_root: Path = PCI_ROOT,
 ) -> ProofResult:
     """Return per-process engine-time deltas attributable to selected devices."""
     selected = tuple(ProofDevice.from_vulkan(device) for device in devices)
     samples = []
-    for key in sorted(set(before) | set(after)):
-        entry = after.get(key) or before.get(key)
-        if entry is None:
-            continue
-        device, _counters = entry
-        old = before.get(key, (device, {}))[1]
-        new = after.get(key, (device, {}))[1]
-        for metric in sorted(set(old) | set(new)):
-            delta = max(0, new.get(metric, 0) - old.get(metric, 0))
-            samples.append(ProofSample(device, metric, delta))
+    for key in sorted(before.keys() & after.keys()):
+        device, old = before[key]
+        new = after[key][1]
+        for metric in sorted(old.keys() & new.keys()):
+            if new[metric] >= old[metric]:
+                samples.append(ProofSample(device, metric, new[metric] - old[metric]))
     candidate = ProofResult(
         provider="drm-fdinfo",
         scope="process",
@@ -296,14 +311,14 @@ def process_fdinfo_result(
             supported=False,
             unavailable_reason="DRM fdinfo exposes no engine counters for the selected device",
         )
-    if _has_ambiguous_pci_identity(selected, candidate.samples):
+    if _has_ambiguous_pci_identity(selected, candidate.samples, pci_root):
         return ProofResult(
             provider=candidate.provider,
             scope=candidate.scope,
             selected_devices=selected,
             samples=candidate.samples,
             supported=False,
-            unavailable_reason="multiple DRM devices share the selected PCI identity",
+            unavailable_reason="cannot uniquely match the selected devices to PCI inventory",
         )
     return candidate
 
@@ -367,8 +382,8 @@ def proof_sampler(
             yield capture
         finally:
             after = drm_fdinfo_snapshot(fdinfo_root, pci_root)
-            process = process_fdinfo_result(devices, before, after)
-            system = system_busy_result(devices, busy_samples)
+            process = process_fdinfo_result(devices, before, after, pci_root=pci_root)
+            system = system_busy_result(devices, busy_samples, pci_root=pci_root)
             capture.result = preferred_proof_result(process, system)
 
 

@@ -108,3 +108,32 @@ def test_invalid_orientation_class_count_has_a_stable_engine_error(engine_factor
         engine.orient(np.zeros((48, 8, 3), dtype=np.uint8))
     assert caught.value.code == "orientation-output-invalid"
     assert caught.value.detail == f"orientation output has {classes} classes; expected 2"
+
+
+@pytest.mark.parametrize("shape", [(), (3,), (0, 3), (2, 1, 3)])
+def test_decode_refuses_invalid_matrix(engine_factory, shape):
+    """VOCR-0146"""
+    with engine_factory(None) as engine, pytest.raises(OcrEngineError, match="recognition-output"):
+        engine.decode(np.zeros(shape))
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01])
+def test_detection_refuses_out_of_range_probability(engine_factory, value):
+    """VOCR-0145"""
+    output = np.full((1, 32, 32), value, np.float32)
+    with engine_factory(output) as engine, pytest.raises(OcrEngineError, match="detection-output"):
+        engine.detect(np.zeros((32, 32, 3), np.uint8))
+
+
+def test_orientation_translates_native_failure(engine_factory, monkeypatch):
+    from vulkanocr.inference import NcnnInferenceError
+
+    def fail(*_args):
+        raise NcnnInferenceError("orientation", "extract", "test failure")
+
+    monkeypatch.setattr("vulkanocr.engine.classify_patch_orientation", fail)
+    with (
+        engine_factory(None) as engine,
+        pytest.raises(OcrEngineError, match="orientation-inference"),
+    ):
+        engine.orient(np.zeros((48, 16, 3), np.uint8))

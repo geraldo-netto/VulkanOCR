@@ -1,6 +1,6 @@
 """PaddleOCR's models on ncnn over Vulkan: GPU OCR without PaddlePaddle.
 
-Dependencies are ncnn, numpy and OpenCV only, and both upstreams are
+Dependencies are ncnn, NumPy, OpenCV and FontTools, and both upstreams are
 unmodified externals: the models are third-party ncnn ports of PaddleOCR's
 weights — PP-OCRv6 tiny/small/medium and PP-OCRv5 mobile, catalogued in
 :mod:`vulkanocr.catalog` — and the dictionary is a plain text file, one

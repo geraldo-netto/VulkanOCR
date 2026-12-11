@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
+
+from fontTools.unicodedata import script
 
 _LANGUAGE_SCRIPTS: dict[str, frozenset[str]] = {
     "ar": frozenset({"Arab"}),
@@ -16,28 +19,13 @@ _LANGUAGE_SCRIPTS: dict[str, frozenset[str]] = {
     "ru": frozenset({"Cyrl"}),
     "zh": frozenset({"Hani"}),
 }
-_SCRIPT_RANGES = (
-    (0x0041, 0x024F, "Latn"),
-    (0x0370, 0x03FF, "Grek"),
-    (0x0400, 0x052F, "Cyrl"),
-    (0x0590, 0x05FF, "Hebr"),
-    (0x0600, 0x06FF, "Arab"),
-    (0x10A0, 0x10FF, "Geor"),
-    (0x3040, 0x309F, "Hira"),
-    (0x30A0, 0x30FF, "Kana"),
-    (0x3400, 0x9FFF, "Hani"),
-)
-
-
 def scripts_in_text(text: str) -> frozenset[str]:
-    """Return ISO 15924 scripts carried by letters in one recognition."""
-    scripts = set()
-    for character in text:
-        value = ord(character)
-        script = next((name for start, end, name in _SCRIPT_RANGES if start <= value <= end), None)
-        if script is not None:
-            scripts.add(script)
-    return frozenset(scripts)
+    """ISO 15924 scripts of letters with a specific Unicode Script property."""
+    return frozenset(script(ch) for ch in text if unicodedata.category(ch).startswith("L")) - {
+        "Zyyy",
+        "Zinh",
+        "Zzzz",
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +90,11 @@ class FalsePositivePolicy:
 def _scripts_for_languages(languages: frozenset[str]) -> frozenset[str]:
     scripts = set()
     for language in languages:
-        base = language.casefold().split("-", 1)[0]
+        parts = language.split("-")
+        base = parts[0].casefold()
+        if len(parts) > 1 and len(parts[1]) == 4 and parts[1].isalpha():
+            scripts.add(parts[1].title())
+            continue
         scripts.update(_LANGUAGE_SCRIPTS.get(base, ()))
     return frozenset(scripts)
 

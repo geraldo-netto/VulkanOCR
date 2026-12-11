@@ -1,8 +1,6 @@
 """Per-process GPU proof: DRM fdinfo counters for this PID only."""
 
-import os
 import pathlib
-import re
 import sys
 import time
 
@@ -10,19 +8,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from benchmark_harness import benchmark_engine
 from scoring import load_rgb
 
+from vulkanocr.proof import drm_fdinfo_snapshot
+
 
 def drm_counters():
     """Nanoseconds of GPU engine time and VRAM this process holds."""
     totals = {}
-    for fd in pathlib.Path(f"/proc/{os.getpid()}/fdinfo").iterdir():
-        try:
-            text = fd.read_text()
-        except OSError:
-            continue
-        if "drm-driver" not in text:
-            continue
-        for key, value in re.findall(r"^(drm-(?:engine|memory)-\w+):\s+(\d+)", text, re.M):
-            totals[key] = totals.get(key, 0) + int(value)
+    for _device, counters in drm_fdinfo_snapshot(include_memory=True).values():
+        for key, value in counters.items():
+            totals[key] = totals.get(key, 0) + value
     return totals
 
 

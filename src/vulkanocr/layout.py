@@ -6,6 +6,7 @@ import math
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -72,12 +73,15 @@ def _union(parents: list[int], left: int, right: int) -> None:
 
 
 def _same_visual_line(left: OcrLine, right: OcrLine) -> bool:
-    if left.vertical != right.vertical or not _directions_compatible(left.text, right.text):
+    if (left.vertical, left.reverse_axis) != (right.vertical, right.reverse_axis):
+        return False
+    if not _directions_compatible(left.text, right.text):
         return False
     axis = _line_axis(left)
     right_axis = _line_axis(right)
     if _dot(axis, right_axis) < _MIN_AXIS_DOT:
         return False
+    axis = _component_axis((left, right))
     dx = right.center_x - left.center_x
     dy = right.center_y - left.center_y
     normal = (-axis[1], axis[0])
@@ -98,8 +102,10 @@ def _join_component(lines: Sequence[OcrLine]) -> tuple[OcrLine, ...]:
     if len(lines) == 1 or direction == "mixed":
         return tuple(lines)
     axis = _component_axis(lines)
-    rtl = direction == "rtl"
+    rtl = (direction == "rtl") != lines[0].reverse_axis
     ordered = sorted(lines, key=lambda line: _projection(line, axis), reverse=rtl)
+    if any(not _same_visual_line(left, right) for left, right in pairwise(ordered)):
+        return tuple(lines)
     thickness = _median(line.thickness for line in ordered)
     text = ordered[0].text
     for index in range(len(ordered) - 1):
@@ -124,16 +130,8 @@ def _separator(left: OcrLine, right: OcrLine, axis: Axis, thickness: float) -> s
 
 def _combined_line(lines: Sequence[OcrLine], text: str, axis: Axis) -> OcrLine:
     normal = (-axis[1], axis[0])
-    along = [_projection(line, axis) for line in lines]
-    across = [_projection(line, normal) for line in lines]
-    along_min = min(value - line.length / 2.0 for value, line in zip(along, lines, strict=True))
-    along_max = max(value + line.length / 2.0 for value, line in zip(along, lines, strict=True))
-    across_min = min(
-        value - line.thickness / 2.0 for value, line in zip(across, lines, strict=True)
-    )
-    across_max = max(
-        value + line.thickness / 2.0 for value, line in zip(across, lines, strict=True)
-    )
+    along_min, along_max = _bounds(lines, axis)
+    across_min, across_max = _bounds(lines, normal)
     along_mid = (along_min + along_max) / 2.0
     across_mid = (across_min + across_max) / 2.0
     return replace(
@@ -147,6 +145,20 @@ def _combined_line(lines: Sequence[OcrLine], text: str, axis: Axis) -> OcrLine:
         length=along_max - along_min,
         angle=_axis_angle(axis),
     )
+
+
+def _bounds(lines: Sequence[OcrLine], axis: Axis) -> tuple[float, float]:
+    """Project each oriented rectangle's four corners onto a common axis."""
+    intervals = []
+    for line in lines:
+        along = _line_axis(line)
+        normal = (-along[1], along[0])
+        radius = (
+            line.length * abs(_dot(along, axis)) + line.thickness * abs(_dot(normal, axis))
+        ) / 2
+        center = _projection(line, axis)
+        intervals.append((center - radius, center + radius))
+    return min(lo for lo, _ in intervals), max(hi for _, hi in intervals)
 
 
 def _weighted(lines: Sequence[OcrLine], attribute: Literal["confidence", "box_score"]) -> float:

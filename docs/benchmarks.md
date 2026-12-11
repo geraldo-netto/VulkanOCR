@@ -1,22 +1,21 @@
-# Benchmarks — how the published numbers were taken (2026-08-25)
+# Benchmarks
 
-The main comparison is produced by committed runners in
-[`benchmarks/`](../benchmarks) against the current engine, in one generation of
-the corpus. The Vulkan rows were rerun after text-line orientation and
-whitespace reconstruction landed. Sections explicitly dated 2026-08-21 retain
-earlier diagnostic experiments; they are evidence for design choices, not
-current headline timings.
+The headline comparison was rerun on 2026-12-11. The August diagnostic
+experiments below retain their original inputs and dates.
 
 ## The corpus
 
 `benchmarks/make_corpus.py` renders 5 texts × 11 degradations = 55 images with
 exact ground truth: three sizes, three fonts, 5° and 12° skew, blur, noise,
 JPEG q30, and a faded scan. Synthetic on purpose — a comparison needs
-identical inputs and exact truth for every engine. The fixed rotation canvas
-clips ink on all five 12° pages while retaining the complete source lines as
-truth. The scores below include this clipping. VOCR-0135 tracks the generator
-correction and VOCR-0161 tracks remeasurement. A hand-transcribed scan
-holdout is still the honest acceptance corpus; this is not it and says so.
+identical inputs and exact truth for every engine. The enlarged rotation canvas
+preserves text at both skew angles.
+The default manifest SHA-256 for this run is
+`3ef26ed9fa2301b377074abb2947661bb03fae08260d31e8cc915b9bf86bf033`.
+Every result row records its image SHA-256, ground-truth lines and observation.
+The August 2026 run used clipped 12° images and yielded CER 0.0159 for
+VulkanOCR medium and 0.0158 for PaddleOCR. The corrected results below use
+all 55 pages. Evidence on hand-transcribed real scans remains separate.
 `ground-truth.json` uses corpus schema version 4 and records each case's
 script, BCP 47 language, exact line sequence, font source/version/licence,
 palette, rendered size, background objects, variant, and relative image path.
@@ -41,7 +40,8 @@ recognition error; line content and within-line character/word order remain
 significant. Result documents still preserve engine order for diagnostics.
 After NFC and whitespace normalisation (which drops empty lines), CER and WER
 independently choose the minimum-cost one-to-one line alignment using character
-or word edit distance. An unmatched line costs all its units; duplicate lines
+or word edit distance. When a corpus has zero reference units, the table reports `n/a` for that rate.
+An unmatched line costs all its units; duplicate lines
 remain distinct. Aggregate denominators are total ground-truth characters or
 words, and exact means equality of the normalised line multisets.
 
@@ -58,9 +58,9 @@ benchmark_root="$(mktemp -d)"
 ```
 
 Each runner writes `results-*.json` beside the corpus directory, and the
-comparator loads every matching file from that parent. Always use a fresh
-benchmark root as above: an older result with the same case ids is valid
-input and would otherwise become an unintended comparison row.
+comparator loads every matching file from that parent. Use a fresh benchmark root.
+Comparison checks each image hash and reference text, then recomputes scores
+from the observation. Different model selections may share the same inputs.
 
 The Paddle virtualenv installs the `paddle` extra's pins
 (`paddleocr>=3.7,<4`, `paddlepaddle>=3.2,<3.3`); the corpus generator needs
@@ -79,33 +79,18 @@ reproduces that crippled configuration; the default is upstream's fair fight.
 
 | engine | device | CER | WER | exact | p50 | p95 |
 | --- | --- | --- | --- | --- | --- | --- |
-| vulkanocr/v6-medium | RX 6600 XT | 0.0159 | **0.0390** | 75 % | 99 ms | 118 ms |
-| vulkanocr/v6-medium+fp16 | RX 6600 XT | 0.0159 | **0.0390** | 75 % | **66 ms** | 79 ms |
-| paddleocr 3.7.0 / paddle 3.2.2 / oneDNN | CPU | 0.0158 | 0.0498 | 73 % | 189 ms | 230 ms |
-| vulkanocr/v6-small | RX 6600 XT | 0.0181 | **0.0368** | 73 % | 47 ms | 66 ms |
-| vulkanocr/v6-tiny | RX 6600 XT | 0.0163 | 0.0639 | 60 % | 26 ms | 32 ms |
-| vulkanocr/v5-mobile | RX 6600 XT | 0.0351 | 0.1017 | 55 % | 45 ms | 80 ms |
-| tesseract 5.3.4 psm6 | CPU | 0.0337 | 0.0887 | 73 % | 94 ms | 110 ms |
+| vulkanocr/v6-medium | RX 6600 XT | 0.0027 | 0.0238 | 46/55 | 108.1 ms | 137.3 ms |
+| vulkanocr/v6-medium+fp16 | RX 6600 XT | 0.0027 | 0.0238 | 46/55 | 80.3 ms | 106.2 ms |
+| paddleocr 3.7.0 / paddle 3.2.2 / oneDNN | CPU | 0.0037 | 0.0346 | 44/55 | 219.8 ms | 290.2 ms |
+| vulkanocr/v6-small | RX 6600 XT | 0.0021 | 0.0195 | 44/55 | 61.6 ms | 88.4 ms |
+| vulkanocr/v6-tiny | RX 6600 XT | 0.0048 | 0.0476 | 36/55 | 32.0 ms | 41.1 ms |
+| vulkanocr/v5-mobile | RX 6600 XT | 0.0135 | 0.0768 | 34/55 | 55.9 ms | 73.8 ms |
+| tesseract 5.3.4 psm6 | CPU | 0.0241 | 0.0812 | 40/55 | 99.5 ms | 111.4 ms |
 
-The same PP-OCRv6 medium detector/recognizer tier underpins the first three
-rows: PaddleOCR runs the original graphs while VulkanOCR runs the ncnn
-conversion and its catalogued text-line orientation graph. Character accuracy
-is equivalent at the precision this corpus can support, word accuracy is
-slightly better here (segmentation), and the GPU is ~1.9× faster wall clock at
-fp32 and ~2.9× at fp16. fp16 measured no accuracy cost in this run.
-
-The tier rows use copies of the same generated images and truth whose
-manifests declare the corresponding VulkanOCR profile. This is required by
-the runner: a positional model override that differs from the manifest is a
-refusal, not a silent substitution.
-
-The exact-match rows are 41 vs 40 images of 55 — one image, inside the noise
-of a corpus this size, so exactness reads as equivalent rather than a win.
-The three tie-breaking images are instructive, though: PaddleOCR's two misses
-are classic confusions (`O gato` as `0 gato` in a monospace face, an
-underscore lost to σ25 noise), ours is two hallucinated Portuguese accents at
-16 px (`subíu`, `fícou`) — the thin-stroke weakness the unclip change shrank
-but did not eliminate.
+VulkanOCR medium made 15 character edits across 5,643 reference characters
+and 22 word edits across 924 reference words. PaddleOCR made 21 character
+edits and 32 word edits. The VulkanOCR tier runs used identical image bytes
+and truth with manifests declaring each corresponding profile.
 
 Per-degradation CER, from the same run:
 
@@ -121,7 +106,7 @@ Per-degradation CER, from the same run:
 | JPEG q30 | 0.006 | 0.006 | 0.004 | 0.000 |
 | noise σ25 | 0.000 | 0.000 | 0.002 | 0.000 |
 | skew 5° | 0.000 | 0.000 | 0.000 | 0.025 |
-| skew 12° | 0.146 | 0.146 | 0.135 | 0.320 |
+| skew 12° | 0.000 | 0.000 | 0.002 | 0.214 |
 
 ## CPU cost, dense real page (2026-08-21)
 
@@ -191,6 +176,6 @@ only narrow crops (inside the noise). The contemporaneous
 `dispatch_vs_compute.py` run measured per-call overhead at ~5 ms and wide
 crops at ~900 ms/MPix fp32. The threaded runner unpacks the current
 `(region, patch)` pairs. Both strip-packing runners and the dispatch experiment
-still need that update before rerunning. The current corpus still shows
-the useful production knobs: fp16 has no measured accuracy cost, and v6-tiny
-is ~3.8× v6-medium at +0.0004 CER.
+still need that update before rerunning. On the December corpus, v6-tiny
+took 32.0 ms per page at the median,
+with CER 0.0048. The medium fp32 profile took 108.1 ms with CER 0.0027.

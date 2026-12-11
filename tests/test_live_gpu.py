@@ -151,25 +151,38 @@ def test_a_dead_gpu_worker_is_a_named_refusal_not_a_hang():
     worker killed by the OOM reaper turned every later read into an
     indefinite hang. Killing one must end the read with `worker-died`."""
     from vulkanocr.catalog import models_for
+    from vulkanocr.device import hardware_devices
     from vulkanocr.engine import OcrEngineError
     from vulkanocr.parallel import ParallelOcr
     from vulkanocr.workers import MultiprocessingWorkerFleet
 
-    pool = ParallelOcr(models_for("v6-tiny"))
-    if len(pool.device_names) < 2:
-        pool.close()
-        pytest.skip("one hardware device; the pool falls back to the single engine")
-    # A one-line render yields a single crop, and the pool deliberately
-    # falls back to the single engine below two — so the page must be real.
-    page = cv2.imread(str(pathlib.Path(__file__).parents[1] / "samples/sample-applet.png"))
-    rgb = np.ascontiguousarray(page[:, :, ::-1])
-    pool.read(rgb)
-
-    assert isinstance(pool._fleet, MultiprocessingWorkerFleet)
-    worker = list(pool._fleet._processes.values())[1]
-    worker.terminate()
-    worker.join()
-
-    with pytest.raises(OcrEngineError, match="worker-died"):
+    if not HARDWARE or len(hardware_devices(ncnn)) < 2:
+        pytest.skip("worker death test requires two hardware GPUs")
+    with ParallelOcr(models_for("v6-tiny")) as pool:
+        page = cv2.imread(str(pathlib.Path(__file__).parents[1] / "samples/sample-applet.png"))
+        rgb = np.ascontiguousarray(page[:, :, ::-1])
         pool.read(rgb)
-    pool.close()
+
+        assert isinstance(pool._fleet, MultiprocessingWorkerFleet)
+        worker = list(pool._fleet._processes.values())[1]
+        worker.terminate()
+        worker.join()
+        with pytest.raises(OcrEngineError, match="worker-died"):
+            pool.read(rgb)
+
+
+@needs_gpu
+@pytest.mark.parametrize("pooled", [False, True])
+def test_cardinal_split_word_order(engine, pooled):
+    """VOCR-0131"""
+    from contextlib import nullcontext
+
+    from vulkanocr.parallel import ParallelOcr
+
+    page = np.full((120, 480, 3), 255, np.uint8)
+    for word, x in (("HELLO", 24), ("WORLD", 180)):
+        cv2.putText(page, word, (x, 76), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (0, 0, 0), 2, cv2.LINE_AA)
+    with ParallelOcr(models()) if pooled else nullcontext(engine) as reader:
+        for turns in range(4):
+            (line,) = reader.read(np.rot90(page, turns).copy()).lines
+            assert line.text.split() == ["HELLO","WORLD"], turns
