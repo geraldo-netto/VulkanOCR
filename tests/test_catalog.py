@@ -75,8 +75,8 @@ def test_a_quantized_recognizer_can_reuse_an_existing_detector():
 
 def test_the_default_is_the_current_generation():
     assert DEFAULT_MODEL == "v6-medium"
-    assert models_for().blobs == ("input", "output")
-    assert models_for().resolved_recognizer_blobs == ("input", "output")
+    assert models_for().detector_blobs == ("input", "output")
+    assert models_for().recognizer_blobs == ("input", "output")
     assert models_for().dictionary_includes_blank is True
     assert models_for().orientation_param == (
         models_for().det_param.parent / "PP_LCNet_x0_25_textline_ori.param"
@@ -91,8 +91,8 @@ def test_composition_preserves_public_profile_names():
 
 def test_the_previous_generation_keeps_its_own_conventions():
     v5 = models_for("v5-mobile")
-    assert v5.blobs == ("in0", "out0")
-    assert v5.resolved_recognizer_blobs == ("in0", "out0")
+    assert v5.detector_blobs == ("in0", "out0")
+    assert v5.recognizer_blobs == ("in0", "out0")
     assert v5.dictionary_includes_blank is False
     assert v5.orientation_param is None
 
@@ -177,12 +177,12 @@ def test_a_named_port_supplies_its_own_facts(tmp_path):
     models = models_for_port(
         "avafly-v6", tmp_path / "det.param", tmp_path / "rec.param", tmp_path / "keys.txt"
     )
-    assert models.blobs == ("input", "output")
-    assert models.resolved_recognizer_blobs == ("input", "output")
+    assert models.detector_blobs == ("input", "output")
+    assert models.recognizer_blobs == ("input", "output")
     assert models.dictionary_includes_blank is True
     assert models.ctc_offset == 0
     nihui = models_for_port("nihui-v5", tmp_path / "d", tmp_path / "r", tmp_path / "k")
-    assert nihui.blobs == ("in0", "out0")
+    assert nihui.detector_blobs == ("in0", "out0")
     assert nihui.ctc_offset == 1
     with pytest.raises(ValueError, match="unknown model port"):
         models_for_port("mystery-port", tmp_path / "d", tmp_path / "r", tmp_path / "k")
@@ -220,6 +220,6 @@ def test_profile_resolution_preserves_independent_component_facts(monkeypatch, t
     assert models.rec_param == tmp_path / "rec/model.param"
     assert models.dictionary == tmp_path / "rec/keys.txt"
     assert models.detector_blobs == ("det-in", "det-out")
-    assert models.resolved_recognizer_blobs == ("rec-in", "rec-out")
+    assert models.recognizer_blobs == ("rec-in", "rec-out")
     assert models.detector_required_precision is None
     assert models.recognizer_required_precision == "int8"

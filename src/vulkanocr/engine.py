@@ -47,32 +47,22 @@ class OcrModels:
 
     Ports differ in tensor naming: the nihui PP-OCRv5 graphs use ``in0``/``out0``,
     the Avafly PP-OCRv6 graphs use ``input``/``output``. Naming is data, not a
-    code branch, so a new port is a new record rather than a new engine. ``blobs``
-    remains the detector and legacy shared convention; ``recognizer_blobs``
-    overrides it when independently composed components use different names.
+    code branch, so a new port is a new record rather than a new engine. The
+    detector and recognizer each name their own tensors, because independently
+    composed components may use different names.
     """
 
     det_param: Path
     rec_param: Path
     dictionary: Path
-    blobs: tuple[str, str] = ("in0", "out0")
+    detector_blobs: tuple[str, str] = ("in0", "out0")
+    recognizer_blobs: tuple[str, str] = ("in0", "out0")
     dictionary_includes_blank: bool = False
     orientation_param: Path | None = None
     orientation_blobs: tuple[str, str] = ("input", "output")
     orientation_labels: tuple[int, int] = (0, 180)
-    recognizer_blobs: tuple[str, str] | None = None
     detector_required_precision: Precision | None = None
     recognizer_required_precision: Precision | None = None
-
-    @property
-    def detector_blobs(self) -> tuple[str, str]:
-        """Blob names owned by the selected detector."""
-        return self.blobs
-
-    @property
-    def resolved_recognizer_blobs(self) -> tuple[str, str]:
-        """Blob names owned by the selected recognizer."""
-        return self.recognizer_blobs or self.blobs
 
     @property
     def ctc_offset(self) -> int:
@@ -335,7 +325,7 @@ class OcrEngine:
                 self._runtime,
                 self._rec,
                 patch,
-                self._models.resolved_recognizer_blobs,
+                self._models.recognizer_blobs,
             )
         except RecognitionOutputError as error:
             raise OcrEngineError("recognition-output-invalid", str(error)) from error
