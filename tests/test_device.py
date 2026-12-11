@@ -438,21 +438,3 @@ class TestInferenceOptionsAreApplied:
         ):
             assert all(not hasattr(net, "vulkan_device") for net in built)
             assert all(net.opt.use_vulkan_compute is False for net in built)
-
-    def test_legacy_fp16_flag_maps_to_explicit_options(self, tmp_path):
-        from vulkanocr import OcrEngine
-
-        models, runtime, built = self.models_and_runtime(tmp_path)
-        with OcrEngine(models, runtime=runtime, use_fp16=True):
-            for net in built:
-                assert net.opt.use_fp16_packed is True
-                assert net.opt.use_fp16_storage is True
-                assert net.opt.use_fp16_arithmetic is True
-
-    def test_explicit_options_cannot_mix_with_legacy_flags(self, tmp_path):
-        from vulkanocr import InferenceOptions, OcrEngine, OcrEngineError
-
-        models, runtime, _built = self.models_and_runtime(tmp_path)
-        with pytest.raises(OcrEngineError) as caught:
-            OcrEngine(models, runtime=runtime, options=InferenceOptions(), use_fp16=True)
-        assert caught.value.code == "options-conflict"

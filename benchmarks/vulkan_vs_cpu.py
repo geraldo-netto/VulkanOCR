@@ -14,6 +14,7 @@ def main() -> int:
 
     from vulkanocr.catalog import models_for
     from vulkanocr.engine import OcrEngine
+    from vulkanocr.options import InferenceOptions
 
     rgb = load_rgb(sys.argv[1])
     name = sys.argv[2] if len(sys.argv) > 2 else "v6-medium"
@@ -29,7 +30,9 @@ def main() -> int:
     # device-pinned loader, so a corrupt model refuses instead of measuring
     # an empty graph. Built after the Vulkan engine is closed, so the two
     # never hold the card's memory at once.
-    with OcrEngine(models_for(name), use_vulkan=False) as cpu_engine:
+    with OcrEngine(
+        models_for(name), options=InferenceOptions(use_vulkan_compute=False)
+    ) as cpu_engine:
         cpu_engine.read(rgb)
         start = time.perf_counter()
         for _ in range(3):

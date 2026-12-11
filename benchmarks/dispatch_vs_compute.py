@@ -20,6 +20,8 @@ def main() -> int:
     from benchmark_harness import benchmark_engine, require_text_crops
     from scoring import load_rgb
 
+    from vulkanocr.options import InferenceOptions
+
     image = sys.argv[1]
     rgb = load_rgb(image)
 
@@ -28,7 +30,9 @@ def main() -> int:
 
     for model_set in ("v6-medium", "v6-tiny"):
         for fp16 in (False, True):
-            with benchmark_engine(model_set, use_fp16=fp16) as engine:
+            with benchmark_engine(
+                model_set, options=InferenceOptions.fp16() if fp16 else InferenceOptions()
+            ) as engine:
                 crops = require_text_crops(engine, rgb)
                 pixels = sum(c.shape[0] * c.shape[1] for c in crops)
                 recognise_all(engine, crops[:3])
@@ -44,7 +48,7 @@ def main() -> int:
                 )
 
     # Dispatch overhead measured directly: the same crop, N times, vs one crop N times wider.
-    with benchmark_engine("v6-medium", use_fp16=False) as engine:
+    with benchmark_engine("v6-medium", options=InferenceOptions()) as engine:
         crops = require_text_crops(engine, rgb)
         narrow = min(crops, key=lambda c: c.shape[1])
         engine.recognise(narrow)

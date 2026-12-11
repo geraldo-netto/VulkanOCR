@@ -48,7 +48,6 @@ def _primary_nets(models: OcrModels, device_count: int) -> tuple[str, ...]:
 def _wire_components(
     models: OcrModels,
     *,
-    use_fp16: bool | None,
     options: InferenceOptions | None,
     runtime: Any,
     device_provider: Callable[[Any], tuple] | None,
@@ -63,9 +62,7 @@ def _wire_components(
             import ncnn as runtime  # type: ignore[no-redef]  # noqa: PLC0415
         except ImportError as error:  # pragma: no cover
             raise OcrEngineError("runtime-missing", "ncnn is not installed") from error
-    if options is not None and use_fp16 is not None:
-        raise OcrEngineError("options-conflict", "options cannot be combined with use_fp16")
-    resolved = options or (InferenceOptions.fp16() if use_fp16 else InferenceOptions())
+    resolved = options if options is not None else InferenceOptions()
     devices = tuple((device_provider or hardware_devices)(runtime))
     build_engine = engine_factory or OcrEngine
     primary_nets = _primary_nets(models, len(devices))
@@ -112,7 +109,6 @@ class ParallelOcr:
         self,
         models: OcrModels,
         *,
-        use_fp16: bool | None = None,
         options: InferenceOptions | None = None,
         runtime: Any = None,
         device_provider: Callable[[Any], tuple] | None = None,
@@ -125,7 +121,6 @@ class ParallelOcr:
     ):
         components = _wire_components(
             models,
-            use_fp16=use_fp16,
             options=options,
             runtime=runtime,
             device_provider=device_provider,

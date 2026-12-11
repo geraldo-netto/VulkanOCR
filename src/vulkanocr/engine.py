@@ -182,8 +182,6 @@ class OcrEngine:
         *,
         runtime: Any = None,
         target_size: int = DEFAULT_TARGET_SIZE,
-        use_vulkan: bool | None = None,
-        use_fp16: bool | None = None,
         options: InferenceOptions | None = None,
         device: Any = None,
         nets: tuple[str, ...] | None = None,
@@ -207,7 +205,7 @@ class OcrEngine:
         nets = self._resolved_nets(models, nets)
         self._models = models.validated(nets)
         self._target_size = self._validated_target_size(target_size)
-        self._options = self._resolved_options(options, use_vulkan, use_fp16)
+        self._options = options if options is not None else InferenceOptions()
         # A caller may pin a specific device — the parallel engine builds one
         # engine per card — otherwise the most capable one is selected.
         self._device = device if device is not None else select_hardware_device(runtime)
@@ -431,27 +429,6 @@ class OcrEngine:
             if not loaded:
                 net.clear()
         return net
-
-    @staticmethod
-    def _resolved_options(
-        options: InferenceOptions | None,
-        use_vulkan: bool | None,
-        use_fp16: bool | None,
-    ) -> InferenceOptions:
-        if options is not None:
-            if use_vulkan is not None or use_fp16 is not None:
-                raise OcrEngineError(
-                    "options-conflict",
-                    "options cannot be combined with use_vulkan or use_fp16",
-                )
-            return options
-        fp16 = bool(use_fp16) if use_fp16 is not None else False
-        return InferenceOptions(
-            use_vulkan_compute=bool(use_vulkan) if use_vulkan is not None else True,
-            use_fp16_packed=fp16,
-            use_fp16_storage=fp16,
-            use_fp16_arithmetic=fp16,
-        )
 
     @staticmethod
     def _load_dictionary(path: Path) -> tuple[str, ...]:

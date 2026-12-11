@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from vulkanocr.engine import OcrEngine, OcrEngineError, OcrModels
+from vulkanocr.options import InferenceOptions
 
 
 class FakeMat:
@@ -62,7 +63,7 @@ def engine_factory(tmp_path):
         )
         return OcrEngine(
             models, runtime=runtime, device=SimpleNamespace(index=0, name="test device"),
-            use_vulkan=False, target_size=32,
+            options=InferenceOptions(use_vulkan_compute=False), target_size=32,
         )
 
     return build
