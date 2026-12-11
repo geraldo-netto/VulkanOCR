@@ -12,7 +12,10 @@ current headline timings.
 `benchmarks/make_corpus.py` renders 5 texts × 11 degradations = 55 images with
 exact ground truth: three sizes, three fonts, 5° and 12° skew, blur, noise,
 JPEG q30, and a faded scan. Synthetic on purpose — a comparison needs
-identical inputs and exact truth for every engine. A hand-transcribed scan
+identical inputs and exact truth for every engine. The fixed rotation canvas
+clips ink on all five 12° pages while retaining the complete source lines as
+truth. The scores below include this clipping. VOCR-0135 tracks the generator
+correction and VOCR-0161 tracks remeasurement. A hand-transcribed scan
 holdout is still the honest acceptance corpus; this is not it and says so.
 `ground-truth.json` uses corpus schema version 4 and records each case's
 script, BCP 47 language, exact line sequence, font source/version/licence,
@@ -186,8 +189,8 @@ Three attempts, all in [`benchmarks/`](../benchmarks): concurrent extractors
 (≤1.35×, and it corrupts lines — the encoder mixes across the strip), packing
 only narrow crops (inside the noise). The contemporaneous
 `dispatch_vs_compute.py` run measured per-call overhead at ~5 ms and wide
-crops at ~900 ms/MPix fp32. The PoCs predate the public `crops()` seam returning
-`(region, patch)` pairs and need an unpacking update before they can be rerun;
-their retained result is not a current gate. The current corpus still shows
+crops at ~900 ms/MPix fp32. The threaded runner unpacks the current
+`(region, patch)` pairs. Both strip-packing runners and the dispatch experiment
+still need that update before rerunning. The current corpus still shows
 the useful production knobs: fp16 has no measured accuracy cost, and v6-tiny
 is ~3.8× v6-medium at +0.0004 CER.

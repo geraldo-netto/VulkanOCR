@@ -7,9 +7,8 @@ extractors in flight at once over the same loaded net, so the GPU has work
 queued while the CPU packs the next crop.
 
 Measured on 2026-08-21 against the sequential path on the same image, models,
-and device, with decoded text compared line for line. The PoC predates
-``OcrEngine.crops()`` returning ``(region, patch)`` pairs and needs an
-unpacking adapter before it can be rerun.
+and device, with decoded text compared line for line. Both paths recognise
+the patch from each ``(region, patch)`` pair returned by ``OcrEngine.crops()``.
 """
 
 from __future__ import annotations

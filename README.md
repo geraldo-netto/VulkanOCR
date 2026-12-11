@@ -32,7 +32,8 @@ whitespace reconstruction landed.
 degradations — sizes, fonts, skew, blur, noise, JPEG and a faded scan. The
 corpus generator, the scorer and every runner are in [`benchmarks/`](benchmarks), so the
 numbers can be reproduced rather than believed. [`docs/benchmarks.md`](docs/benchmarks.md) records how
-they were taken and what the corpus does not cover.
+they were taken. The fixed canvas clips text on the 12° skew pages, so their
+scores include errors for text outside the image.
 
 ## What it is
 
@@ -156,9 +157,9 @@ and bidirectional limits are documented in
 [docs/whitespace.md](docs/whitespace.md). It cannot recover a space lost inside
 one recognition region.
 
-Active gaps are tracked in [TODO.md](TODO.md). The open table is currently
-empty; blocked work covers Hebrew model approval and artifacts, validated int8
-artifacts, and a checksum-pinned component model store.
+The [project ledger](TODO.md) tracks OCR, worker and measurement findings,
+along with the prerequisites for Hebrew recognition, validated int8 artifacts
+and a checksum-pinned component model store.
 
 Known icon readings can be filtered without banning CJK globally by supplying
 both an opt-in policy and page context:

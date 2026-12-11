@@ -127,10 +127,8 @@ catalog data covered by tests rather than engine guesses.
 
 ## Known gaps
 
-Current work is tracked in [`TODO.md`](../TODO.md), not the historical spike
-report. Its Open table is empty. The Blocked / Deferred table covers Hebrew
-model approval and artifacts, validated int8 artifacts, and a checksum-pinned
-component model store. Inter-region whitespace reconstruction is implemented;
+Current work and model-artifact prerequisites are tracked in
+[`TODO.md`](../TODO.md). Inter-region whitespace reconstruction is implemented;
 its deliberate intra-region and bidirectional limits are in
 [`whitespace.md`](whitespace.md).
 Known glyph-icon readings have an opt-in, page-script-aware filter; see the
